@@ -1780,7 +1780,7 @@ ${revealCss()}`;
   const target = { x: 0, y: 0 }, cur = { x: 0, y: 0 }
   addEventListener('pointermove', e => {
     target.x = (e.clientX / innerWidth - 0.5) * 2; target.y = (e.clientY / innerHeight - 0.5) * 2
-    lastActivity = clock.getElapsedTime()
+    lastActivity = clock.elapsedTime   // read, don't advance the clock (that would starve dt)
     if (asleep) wake()                 // moving the mouse wakes Nova up
   })
 
@@ -1818,7 +1818,10 @@ ${revealCss()}`;
   const clock = new THREE.Clock(); let nextBlink = 2.5, blinkT = -1
   function frame() {
     requestAnimationFrame(frame)
-    const t = clock.getElapsedTime(), dt = Math.min(clock.getDelta(), 0.05)
+    // getDelta() advances the clock and returns the real frame delta; read elapsedTime
+    // AFTER it (don't call getElapsedTime() too, or it double-advances and dt collapses to ~0,
+    // which would freeze the blink-through morph and leave expressions stuck mid-swap).
+    const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime
     if (!reduce) {
       // idle → doze off; sleepEase blends the whole pose toward "asleep"
       if (lastActivity === 0) lastActivity = t
@@ -1872,7 +1875,7 @@ ${revealCss()}`;
     renderer.render(scene, camera)
   }
   frame()
-  return { setExpression, setPalette, sleep, wake, glance, expressions: Object.keys(EXPR) }
+  return { setExpression, setPalette, sleep, wake, glance, isAsleep: () => asleep, expressions: Object.keys(EXPR) }
   } // end buildNova
 
   // mount the real Nova on the hero canvas — this is window.Nova everywhere
@@ -1904,6 +1907,7 @@ ${revealCss()}`;
     function showBubble(text, mood) {
       bubbleText.textContent = text
       bubble.classList.add('show')
+      N.wake()                       // a reminder rouses Nova, so face + state never contradict
       if (mood) N.setExpression(mood, 4)
       clearTimeout(hideT); hideT = setTimeout(() => bubble.classList.remove('show'), 4500)
     }
@@ -1931,22 +1935,26 @@ ${revealCss()}`;
       const fire = () => { const r = REMINDERS[ai++ % REMINDERS.length]; showBubble(r.icon + '  ' + r.text, r.mood) }
       fire(); auto = setInterval(fire, 6000)
     })
-    // eye animations + glances
-    document.querySelectorAll('[data-eye]').forEach(b => b.addEventListener('click', () => N.setExpression(b.dataset.eye, 3)))
+    // eye animations + glances (interacting wakes her first, so eyes always open as expected)
+    document.querySelectorAll('[data-eye]').forEach(b => b.addEventListener('click', () => { N.wake(); N.setExpression(b.dataset.eye, 3) }))
     document.querySelectorAll('[data-glance]').forEach(b => b.addEventListener('click', () => {
+      N.wake()
       const d = b.dataset.glance
       N.glance(d === 'left' ? -8 : d === 'right' ? 8 : 0, d === 'up' ? -6 : d === 'down' ? 6 : 0)
     }))
     // sleep / wake buttons
     document.getElementById('beSleep').addEventListener('click', () => N.sleep())
     document.getElementById('beWake').addEventListener('click', () => N.wake())
-    // live idle countdown (mirrors NovaBehave's 6s idle→sleep)
+    // live idle countdown — but the "asleep" word comes from Nova's REAL state
+    // (isAsleep), so the label can never contradict her face.
+    const meter = document.getElementById('beIdle')
     let lastMove = performance.now()
     addEventListener('pointermove', () => { lastMove = performance.now() })
-    const meter = document.getElementById('beIdle')
     setInterval(() => {
-      const s = (performance.now() - lastMove) / 1000
-      meter.textContent = s >= 6 ? "Nova is asleep 💤 — move your mouse to wake her" : 'Idle ' + s.toFixed(1) + 's — sleeps at 6.0s'
+      if (N.isAsleep()) { meter.textContent = 'Nova is asleep 💤 — move your mouse to wake her'; return }
+      let s = (performance.now() - lastMove) / 1000
+      if (s >= 6) { lastMove = performance.now(); s = 0 }   // she's awake — keep the countdown in sync
+      meter.textContent = 'Idle ' + s.toFixed(1) + 's — sleeps at 6.0s'
     }, 100)
   })()
   </script>
